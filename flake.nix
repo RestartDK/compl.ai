@@ -29,6 +29,7 @@
       packages.x86_64-linux.default = pkgs.stdenvNoCC.mkDerivation {
         inherit pname;
         version = "0.0.0";
+        passthru.requiresWasiPython = true;
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
@@ -68,7 +69,6 @@
             --set NODE_ENV production \
             --set-default NITRO_HOST 127.0.0.1 \
             --set-default PORT 3000 \
-            --set-default PYTHON_BIN ${pkgs.python3}/bin/python3 \
             --add-flags "--no-install --no-env-file $out/lib/${pname}/server/index.mjs"
           runHook postInstall
         '';
