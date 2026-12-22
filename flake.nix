@@ -2,30 +2,20 @@
   description = "Compl.ai production server";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
+  inputs.bun2nix.url = "github:nix-community/bun2nix/0f2a1f0b6f42cebe3b149bf62d38754c5e0e9729";
+  inputs.bun2nix.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, bun2nix, ... }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      b2n = bun2nix.packages.x86_64-linux.default;
       pname = "compl.ai";
-      nodeModules =
-        pkgs.runCommand "${pname}-node-modules"
-          {
-            nativeBuildInputs = [ pkgs.bun ];
-            outputHashMode = "recursive";
-            outputHash = "sha256-SSEKt/HvvXYDMVfZSTKKuMvHByBdVRa5QGLGHILz8Sg=";
-          }
-          ''
-            export HOME="$TMPDIR"
-            cp ${./package.json} package.json
-            cp ${./bun.lock} bun.lock
-            bun install --frozen-lockfile --ignore-scripts
-            mv node_modules "$out"
-          '';
     in
     {
       formatter.x86_64-linux = pkgs.nixfmt-tree;
 
+      packages.x86_64-linux.bun2nix = b2n;
       packages.x86_64-linux.default = pkgs.stdenvNoCC.mkDerivation {
         inherit pname;
         version = "0.0.0";
@@ -47,23 +37,30 @@
           ];
         };
         nativeBuildInputs = [
-          pkgs.bun
-          pkgs.nodejs
+          b2n.hook
           pkgs.makeWrapper
+        ];
+        bunDeps = b2n.fetchBunDeps { bunNix = ./bun.nix; };
+        dontRunLifecycleScripts = true;
+        bunInstallFlags = [
+          "--offline"
+          "--frozen-lockfile"
+          "--backend=copyfile"
         ];
         buildPhase = ''
           runHook preBuild
-          export HOME="$TMPDIR"
-          cp -R ${nodeModules} node_modules
+          # nf3 rewrites copied manifests. The Nix registry cache is read-only.
           chmod -R u+w node_modules
-          patchShebangs --build node_modules/typescript/bin node_modules/vite/bin
-          bun run build
+          # Use content ETags, not the build clock, for static assets.
+          substituteInPlace node_modules/nitro/dist/_build/common2.mjs \
+            --replace-fail 'mtime: stat$1.mtime.toJSON(),' ""
+          bun --bun run build
           runHook postBuild
         '';
         installPhase = ''
           runHook preInstall
-          mkdir -p "$out/lib"
-          mv .output "$out/lib/${pname}"
+          mkdir -p "$out/lib/${pname}"
+          mv .output/{public,server} "$out/lib/${pname}/"
           # Keep the caller's working directory for the writable rules/dynamic cache.
           makeWrapper ${pkgs.bun}/bin/bun "$out/bin/${pname}" \
             --set NODE_ENV production \
